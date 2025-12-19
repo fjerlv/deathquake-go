@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"log"
@@ -1132,5 +1133,289 @@ func TestTail_LogsErrorFromParseLine(t *testing.T) {
 	expectedErrMsg := "invalid kill event: line contains 'killed' 2 times"
 	if !strings.Contains(logOutput, expectedErrMsg) {
 		t.Errorf("Expected logger to contain %q, got: %q", expectedErrMsg, logOutput)
+	}
+}
+
+func TestParseLine_F24SubsetFile(t *testing.T) {
+	// Setup
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{},
+		DrinkingCiderPlayers: []string{},
+		IgnoredRounds:        []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := models.NewGame(cfg, logger)
+
+	// Open the test file
+	file, err := os.Open("testdata/f24_subset.txt")
+	if err != nil {
+		t.Fatalf("Failed to open test file: %v", err)
+	}
+	defer file.Close()
+
+	// Read and parse each line
+	scanner := bufio.NewScanner(file)
+	receivingScores := false
+	lineNumber := 0
+
+	for scanner.Scan() {
+		lineNumber++
+		line := scanner.Text()
+		_, receivingScores = ParseLine(line, game, logger, receivingScores)
+	}
+
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("Error reading file: %v", err)
+	}
+
+	// Verify basic expectations
+
+	// 1. Players should have been created
+	// Note: After map changes, players from earlier maps may not have stats,
+	// but they should still exist. After the last map (q3dm10), only players
+	// who got kills/deaths in that map will have non-zero stats.
+
+	// Verify at least some players were created
+	if len(game.Players) < 8 {
+		t.Errorf("Expected at least 8 players, got %d", len(game.Players))
+	}
+
+	// 2. Map should have changed to the last one mentioned
+	if game.CurrentMapName != "q3dm10" {
+		t.Errorf("Expected current map to be 'q3dm10', got '%s'", game.CurrentMapName)
+	}
+
+	// 3. Verify that the file was parsed correctly
+	// After parsing the entire file, we should have players with overall stats
+	// Note: The score lines cause rounds to be saved, which resets RoundKills/RoundDeaths
+	// but preserves overall Kills/Deaths. After the last score lines, RoundKills/RoundDeaths
+	// will be 0 because the round was saved.
+
+	// Verify that some players have non-zero total kills/deaths from all rounds
+	totalKills := 0
+	totalDeaths := 0
+	for _, player := range game.Players {
+		totalKills += player.Kills
+		totalDeaths += player.Deaths
+	}
+
+	if totalKills == 0 {
+		t.Error("Expected at least some players to have kills, but all have 0")
+	}
+	if totalDeaths == 0 {
+		t.Error("Expected at least some players to have deaths, but all have 0")
+	}
+
+	// Since the file ends with score lines, all round stats should be saved and reset
+	for name, player := range game.Players {
+		if player.RoundKills != 0 || player.RoundDeaths != 0 {
+			t.Errorf("Player %s should have 0 round stats after score lines (got kills=%d, deaths=%d)",
+				name, player.RoundKills, player.RoundDeaths)
+		}
+	}
+
+	// 4. Verify that we received scores at some point
+	// After score lines are processed, the game should be in warmup
+	if !game.IsWarmup {
+		t.Error("Expected game to be in warmup mode after processing score lines")
+	}
+
+	t.Logf("Successfully parsed %d lines from f24_subset.txt", lineNumber)
+	t.Logf("Created %d players", len(game.Players))
+	t.Logf("Current map: %s", game.CurrentMapName)
+}
+
+
+func TestParseLine_ServerActionInsufficientData(t *testing.T) {
+	// Test server action with insufficient data (less than 4 parts)
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{},
+		DrinkingCiderPlayers: []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := &models.Game{
+		Players: make(map[string]*models.Player),
+		Config:  cfg,
+		Logger:  logger,
+	}
+
+	// Server action with only 3 parts (missing map name)
+	serverLine := "2025-12-05 16:00:00 Server:"
+
+	_, _ = ParseLine(serverLine, game, logger, false)
+
+	// Map should not have changed
+	if game.CurrentMapName != "" {
+		t.Errorf("Expected map name to remain empty, got '%s'", game.CurrentMapName)
+	}
+}
+
+func TestParseLine_ScoreAlreadyReceiving(t *testing.T) {
+	// Test score action when already receiving scores
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{},
+		DrinkingCiderPlayers: []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := &models.Game{
+		Players: make(map[string]*models.Player),
+		Config:  cfg,
+		Logger:  logger,
+	}
+
+	scoreLine := "2025-12-05 17:00:00 score: 15"
+
+	// First score line - should start receiving scores
+	_, isReceivingScores := ParseLine(scoreLine, game, logger, false)
+	if !isReceivingScores {
+		t.Error("Expected to start receiving scores")
+	}
+
+	// Second score line - already receiving scores
+	_, isReceivingScores = ParseLine(scoreLine, game, logger, true)
+	if !isReceivingScores {
+		t.Error("Expected to still be receiving scores")
+	}
+}
+
+func TestParseLine_ScoreDuringWarmup(t *testing.T) {
+	// Test score action during warmup mode
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{},
+		DrinkingCiderPlayers: []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := &models.Game{
+		Players:  make(map[string]*models.Player),
+		Config:   cfg,
+		Logger:   logger,
+		IsWarmup: true,
+	}
+
+	scoreLine := "2025-12-05 17:00:00 score: 15"
+
+	_, isReceivingScores := ParseLine(scoreLine, game, logger, false)
+
+	// Should not start receiving scores during warmup
+	if isReceivingScores {
+		t.Error("Expected not to receive scores during warmup")
+	}
+}
+
+func TestParseLine_ScoreEndsReceiving(t *testing.T) {
+	// Test that non-score action ends score receiving
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{},
+		DrinkingCiderPlayers: []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := &models.Game{
+		Players: make(map[string]*models.Player),
+		Config:  cfg,
+		Logger:  logger,
+	}
+
+	scoreLine := "2025-12-05 17:00:00 score: 15"
+	killLine := "2025-12-05 17:01:00 Kill: 3 2 10: PlayerOne killed PlayerTwo by MOD_RAILGUN"
+
+	// Start receiving scores
+	_, isReceivingScores := ParseLine(scoreLine, game, logger, false)
+	if !isReceivingScores {
+		t.Error("Expected to start receiving scores")
+	}
+
+	// Non-score action should end score receiving
+	_, isReceivingScores = ParseLine(killLine, game, logger, true)
+	if isReceivingScores {
+		t.Error("Expected to stop receiving scores after non-score action")
+	}
+}
+
+func TestValidateActionKill_EmptyPlayerNames(t *testing.T) {
+	// Test validation with empty attacker name
+	err := validateActionKill("some line", "", "Victim")
+	if err == nil {
+		t.Error("Expected error for empty attacker name, got nil")
+	}
+	if err != nil && !strings.Contains(err.Error(), "empty player names") {
+		t.Errorf("Expected error about empty player names, got: %v", err)
+	}
+
+	// Test validation with empty victim name
+	err = validateActionKill("some line", "Attacker", "")
+	if err == nil {
+		t.Error("Expected error for empty victim name, got nil")
+	}
+	if err != nil && !strings.Contains(err.Error(), "empty player names") {
+		t.Errorf("Expected error about empty player names, got: %v", err)
+	}
+
+	// Test validation with both empty
+	err = validateActionKill("some line", "", "")
+	if err == nil {
+		t.Error("Expected error for both empty names, got nil")
+	}
+}
+
+func TestParseKillEvent_EdgeCases(t *testing.T) {
+	tests := []struct {
+		name         string
+		line         string
+		wantAttacker string
+		wantVictim   string
+		wantWeapon   string
+	}{
+		{
+			name:         "killedIndex at position 6 - no attacker",
+			line:         "2024-04-19 16:01:33 Kill: 5 5 20: killed Victim by MOD_RAILGUN",
+			wantAttacker: "",
+			wantVictim:   "Victim",
+			wantWeapon:   "MOD_RAILGUN",
+		},
+		{
+			name:         "No victim name - killed at end",
+			line:         "2024-04-19 16:01:33 Kill: 5 5 20: Attacker killed by MOD_RAILGUN",
+			wantAttacker: "Attacker",
+			wantVictim:   "",
+			wantWeapon:   "MOD_RAILGUN",
+		},
+		{
+			name:         "Multi-word attacker name",
+			line:         "2024-04-19 16:01:33 Kill: 5 5 20: Player One Two killed Victim by MOD_RAILGUN",
+			wantAttacker: "Player One Two",
+			wantVictim:   "Victim",
+			wantWeapon:   "MOD_RAILGUN",
+		},
+		{
+			name:         "Multi-word victim name",
+			line:         "2024-04-19 16:01:33 Kill: 5 5 20: Attacker killed Victim Name Here by MOD_RAILGUN",
+			wantAttacker: "Attacker",
+			wantVictim:   "Victim Name Here",
+			wantWeapon:   "MOD_RAILGUN",
+		},
+		{
+			name:         "Both multi-word names",
+			line:         "2024-04-19 16:01:33 Kill: 5 5 20: Attacker Player killed Victim Player by MOD_RAILGUN",
+			wantAttacker: "Attacker Player",
+			wantVictim:   "Victim Player",
+			wantWeapon:   "MOD_RAILGUN",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			messageSplit := strings.Split(tt.line, " ")
+			gotAttacker, gotVictim, gotWeapon := parseKillEvent(messageSplit)
+
+			if gotAttacker != tt.wantAttacker {
+				t.Errorf("parseKillEvent() attacker = %q, want %q", gotAttacker, tt.wantAttacker)
+			}
+			if gotVictim != tt.wantVictim {
+				t.Errorf("parseKillEvent() victim = %q, want %q", gotVictim, tt.wantVictim)
+			}
+			if gotWeapon != tt.wantWeapon {
+				t.Errorf("parseKillEvent() weapon = %q, want %q", gotWeapon, tt.wantWeapon)
+			}
+		})
 	}
 }
