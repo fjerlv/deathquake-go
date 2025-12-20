@@ -522,7 +522,7 @@ func TestParseLine_SkipGames(t *testing.T) {
 	cfg := &config.Config{
 		IgnoredPlayers:       []string{},
 		DrinkingCiderPlayers: []string{},
-		IgnoredRounds:           []string{}, // Will be set after getting hash
+		IgnoredRounds:        []string{}, // Will be set after getting hash
 	}
 	game := &models.Game{
 		Players: make(map[string]*models.Player),
@@ -569,7 +569,7 @@ func TestParseLine_SkipGames(t *testing.T) {
 	cfg2 := &config.Config{
 		IgnoredPlayers:       []string{},
 		DrinkingCiderPlayers: []string{},
-		IgnoredRounds:           []string{"differenthash123"},
+		IgnoredRounds:        []string{"differenthash123"},
 	}
 	game2 := &models.Game{
 		Players: make(map[string]*models.Player),
@@ -1052,7 +1052,7 @@ func TestParseLine_ReturnsErrorWhenAttackerNameContainsKilled(t *testing.T) {
 	cfg := &config.Config{
 		IgnoredPlayers:       []string{},
 		DrinkingCiderPlayers: []string{},
-		IgnoredRounds:           []string{},
+		IgnoredRounds:        []string{},
 	}
 	logger := log.New(io.Discard, "", 0)
 	game := &models.Game{
@@ -1103,7 +1103,7 @@ func TestTail_LogsErrorFromParseLine(t *testing.T) {
 	cfg := &config.Config{
 		IgnoredPlayers:       []string{},
 		DrinkingCiderPlayers: []string{},
-		IgnoredRounds:           []string{},
+		IgnoredRounds:        []string{},
 	}
 	game := models.NewGame(cfg, logger)
 
@@ -1224,7 +1224,6 @@ func TestParseLine_F24SubsetFile(t *testing.T) {
 	t.Logf("Created %d players", len(game.Players))
 	t.Logf("Current map: %s", game.CurrentMapName)
 }
-
 
 func TestParseLine_ServerActionInsufficientData(t *testing.T) {
 	// Test server action with insufficient data (less than 4 parts)
@@ -1418,4 +1417,165 @@ func TestParseKillEvent_EdgeCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseLine_F24FullFile(t *testing.T) {
+	// Setup
+	cfg := &config.Config{
+		IgnoredPlayers:       []string{"DinMor"},
+		DrinkingCiderPlayers: []string{},
+		IgnoredRounds:        []string{},
+	}
+	logger := log.New(io.Discard, "", 0)
+	game := models.NewGame(cfg, logger)
+
+	// Open the full test file
+	file, err := os.Open("testdata/f24.txt")
+	if err != nil {
+		t.Fatalf("Failed to open test file: %v", err)
+	}
+	defer file.Close()
+
+	// Read and parse each line
+	scanner := bufio.NewScanner(file)
+	receivingScores := false
+	lineNumber := 0
+
+	for scanner.Scan() {
+		lineNumber++
+		line := scanner.Text()
+		_, receivingScores = ParseLine(line, game, logger, receivingScores)
+	}
+
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("Error reading file: %v", err)
+	}
+
+	t.Logf("Successfully parsed %d lines from f24.txt", lineNumber)
+
+	// Verify the expected number of lines
+	if lineNumber != 28175 {
+		t.Errorf("Expected 28175 lines, got %d", lineNumber)
+	}
+
+	// Verify that players were created
+	expectedPlayers := []string{
+		"DinMor", "miniFURI", "cmester", "JC", "GreekSisterFister",
+		"Rysgaard", "BetterLuckThanGood", "Siff", "Mr.Chinaman",
+	}
+
+	for _, expectedPlayer := range expectedPlayers {
+		if _, exists := game.Players[expectedPlayer]; !exists {
+			t.Errorf("Expected player %s to exist, but not found", expectedPlayer)
+		}
+	}
+
+	t.Logf("Found %d players total", len(game.Players))
+
+	// Log all player scores for verification
+	t.Log("Player scores:")
+	for _, playerName := range expectedPlayers {
+		if player, exists := game.Players[playerName]; exists {
+			t.Logf("  %s: Score=%.2f, Kills=%d, Deaths=%d, IsIgnored=%v",
+				playerName, player.Score, player.Kills, player.Deaths, player.IsIgnored)
+		}
+	}
+
+	// Verify individual player scores
+	// Expected scores based on accumulated rounds throughout the full game session
+	expectedScores := map[string]float64{
+		"GreekSisterFister":   16.29,
+		"miniFURI":            15.66,
+		"JC":                  14.69,
+		"BetterLuckThanGood":  13.50,
+		"Siff":                12.99,
+		"Rysgaard":            11.37,
+		"cmester":             11.31,
+		"Mr.Chinaman":         10.17,
+		// DinMor is ignored so won't accumulate score
+	}
+
+	// Use a small tolerance for floating point comparison
+	const scoreTolerance = 0.01
+
+	for playerName, expectedScore := range expectedScores {
+		player, exists := game.Players[playerName]
+		if !exists {
+			t.Errorf("Expected player %s to exist", playerName)
+			continue
+		}
+
+		scoreDiff := player.Score - expectedScore
+		if scoreDiff < 0 {
+			scoreDiff = -scoreDiff
+		}
+
+		if scoreDiff > scoreTolerance {
+			t.Errorf("Player %s: expected score %.2f, got %.2f (diff: %.4f)",
+				playerName, expectedScore, player.Score, scoreDiff)
+		}
+	}
+
+	// Verify ignored player has zero score
+	if dinmor, exists := game.Players["DinMor"]; exists {
+		if !dinmor.IsIgnored {
+			t.Error("Expected DinMor to be marked as ignored")
+		}
+		if dinmor.Score != 0 {
+			t.Errorf("Expected ignored player DinMor to have score 0, got %.2f", dinmor.Score)
+		}
+	}
+
+	// Verify all players have accumulated kills and deaths from the full game
+	totalKills := 0
+	totalDeaths := 0
+	for _, player := range game.Players {
+		totalKills += player.Kills
+		totalDeaths += player.Deaths
+	}
+
+	if totalKills == 0 {
+		t.Error("Expected total kills to be non-zero across all players")
+	}
+	if totalDeaths == 0 {
+		t.Error("Expected total deaths to be non-zero across all players")
+	}
+
+	t.Logf("Total kills across all players: %d", totalKills)
+	t.Logf("Total deaths across all players: %d", totalDeaths)
+
+	// After the last score line, game should be in warmup
+	if !game.IsWarmup {
+		t.Error("Expected game to be in warmup mode after final score lines")
+	}
+
+	// Verify that round stats are reset (after score lines are processed)
+	for name, player := range game.Players {
+		if player.RoundKills != 0 || player.RoundDeaths != 0 {
+			t.Errorf("Player %s should have 0 round stats after final scores (got kills=%d, deaths=%d)",
+				name, player.RoundKills, player.RoundDeaths)
+		}
+	}
+
+	// Verify the map changed multiple times throughout the session
+	// The file contains many map changes, so we just verify the last map mentioned
+	// We can't predict the exact last map without parsing, but we can verify
+	// that a map was set
+	if game.CurrentMapName == "" {
+		t.Error("Expected current map name to be set")
+	}
+
+	t.Logf("Final map: %s", game.CurrentMapName)
+
+	// Verify game has tracked maximum statistics
+	if game.MaxKills == 0 {
+		t.Error("Expected MaxKills to be set")
+	}
+	if game.MaxDeaths == 0 {
+		t.Error("Expected MaxDeaths to be set")
+	}
+
+	t.Logf("Max kills in a round: %d", game.MaxKills)
+	t.Logf("Max deaths in a round: %d", game.MaxDeaths)
+	t.Logf("Max K/D ratio: %.2f", game.MaxKillDeathRatio)
 }
