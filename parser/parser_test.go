@@ -331,7 +331,7 @@ func TestParseLine_MapChange(t *testing.T) {
 	player.IncrementKills()
 	game.Players["TestPlayer"] = player
 
-	mapChangeLine := "2025-12-05 16:00:00 Server: q3dm17"
+	mapChangeLine := "2025-12-05 16:00:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm17\\g_needpass\\0"
 
 	_, _ = ParseLine(mapChangeLine, game, logger, false)
 
@@ -359,9 +359,9 @@ func TestParseLine_MultipleMapChanges(t *testing.T) {
 	}
 
 	maps := []string{
-		"2025-12-05 16:00:00 Server: q3dm1",
-		"2025-12-05 16:15:00 Server: q3dm4",
-		"2025-12-05 16:30:00 Server: q3dm10",
+		"2025-12-05 16:00:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm1\\g_needpass\\0",
+		"2025-12-05 16:15:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm4\\g_needpass\\0",
+		"2025-12-05 16:30:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm10\\g_needpass\\0",
 	}
 
 	for i, mapLine := range maps {
@@ -530,11 +530,11 @@ func TestParseLine_SkipGames(t *testing.T) {
 	}
 
 	// First map change to initialize
-	mapChangeLine1 := "2025-12-05 15:55:00 Server: q3dm1"
+	mapChangeLine1 := "2025-12-05 15:55:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm1\\g_needpass\\0"
 	_, _ = ParseLine(mapChangeLine1, game, logger, false)
 
 	// Second map change (this ends warmup and sets the MapChangeTimestamp we'll use for hashing)
-	mapChangeLine2 := "2025-12-05 16:00:00 Server: q3dm17"
+	mapChangeLine2 := "2025-12-05 16:00:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm17\\g_needpass\\0"
 	_, _ = ParseLine(mapChangeLine2, game, logger, false)
 
 	// Get the game id that will be checked when score is posted
@@ -577,11 +577,11 @@ func TestParseLine_SkipGames(t *testing.T) {
 	}
 
 	// First map change
-	mapChangeLine3 := "2025-12-05 17:00:00 Server: q3dm1"
+	mapChangeLine3 := "2025-12-05 17:00:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm1\\g_needpass\\0"
 	_, _ = ParseLine(mapChangeLine3, game2, logger, false)
 
 	// Second map change (ends warmup)
-	mapChangeLine4 := "2025-12-05 17:05:00 Server: q3dm6"
+	mapChangeLine4 := "2025-12-05 17:05:00 InitGame: \\dmflags\\0\\fraglimit\\0\\timelimit\\8\\g_gametype\\0\\mapname\\q3dm6\\g_needpass\\0"
 	_, _ = ParseLine(mapChangeLine4, game2, logger, false)
 
 	// Process a kill

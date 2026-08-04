@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	ActionKill   = "Kill:"
-	ActionScore  = "score:"
-	ActionServer = "Server:"
+	ActionKill     = "Kill:"
+	ActionScore    = "score:"
+	ActionInitGame = "InitGame:"
 )
 
 func Tail(fileName string, teaProgram *tea.Program, game *models.Game, logger *log.Logger) error {
@@ -68,14 +68,18 @@ func ParseLine(line string, game *models.Game, logger *log.Logger, receivingScor
 		}
 
 		game.RecordKill(attackerName, victimName, weapon)
-	} else if action == ActionServer {
-		// Handle server/map change
-		if len(messageSplit) >= 4 {
-			newMapName := messageSplit[3]
-			logger.Printf("[%s] [PARSE] Server map change to: %s", game.CurrentRoundId, newMapName)
+	} else if action == ActionInitGame {
+		// InitGame fires for every round start - a fresh "map <name>" load
+		// AND a same-map "map_restart"/rematch. Unlike the old "Server:"
+		// line (only emitted on a fresh level load), this is the one event
+		// we can rely on to know a new round has begun, so warmup/round-id
+		// tracking is keyed off it instead.
+		newMapName := parseInitGameMapName(line)
+		if newMapName != "" {
+			logger.Printf("[%s] [PARSE] InitGame: new round starting on map: %s", game.CurrentRoundId, newMapName)
 			game.NewMap(newMapName, timestamp)
 		} else {
-			logger.Printf("[%s] [PARSE] Server action with insufficient data: %q", game.CurrentRoundId, line)
+			logger.Printf("[%s] [PARSE] InitGame line with unparsable mapname: %q", game.CurrentRoundId, line)
 		}
 	}
 
@@ -116,6 +120,28 @@ func validateActionKill(line string, attackerName string, victimName string) err
 		return fmt.Errorf("invalid kill event: empty player names (attacker: %q, victim: %q)", attackerName, victimName)
 	}
 	return nil
+}
+
+// parseInitGameMapName extracts the map name from an InitGame line's
+// backslash-delimited cvar dump, e.g.:
+//
+//	InitGame: \dmflags\0\...\mapname\q3dm12\sv_privateClients\0\...
+//
+// This can't be pulled out via a fixed word index (like the old "Server:
+// <mapname>" line allowed) because some cvars in the dump - notably
+// \version\ - contain spaces themselves, shifting any later word index.
+// Returns "" if no \mapname\ key is present.
+func parseInitGameMapName(line string) string {
+	const key = "\\mapname\\"
+	idx := strings.Index(line, key)
+	if idx == -1 {
+		return ""
+	}
+	rest := line[idx+len(key):]
+	if end := strings.IndexByte(rest, '\\'); end != -1 {
+		return rest[:end]
+	}
+	return rest
 }
 
 // Utility functions

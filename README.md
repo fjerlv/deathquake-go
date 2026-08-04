@@ -103,11 +103,11 @@ Add the round hash to `config.json`:
 Once added, rounds with matching hashes will be ignored during parsing. **Note:** You must restart deathquake-go for config changes to take effect.
 
 #### Warmup Behavior
-- **The first map is always treated as warmup** - statistics are not recorded until a map change occurs
-- **Live tracking begins after the first map change** - once the second map loads, the game becomes active
+- **The first map is always treated as warmup** - statistics are not recorded until the first round starts
+- **Live tracking begins once the second round starts** - this includes a genuine `map <name>` change *or* a same-map restart/rematch (`map_restart`)
 - **A game session ends when the scoreboard appears** - triggered by reaching the time limit or frag limit configured in server.cfg
 
-If multiple scoreboards appear on the same map, only the first one counts as a game end. The map must change to exit warmup mode and begin a new session.
+If multiple scoreboards appear on the same map, only the first one counts as a game end. Round detection is based on the server's `InitGame:` log line, which fires on every round start - including replays of the same map - so rematches and decider rounds are tracked correctly.
 
 ## Known Limitations
 
