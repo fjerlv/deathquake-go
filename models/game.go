@@ -139,24 +139,28 @@ func (g *Game) GetFragLimit() int {
 
 // Game Actions
 
-// NewMap updates the map and handles warmup state transitions
+// NewMap is called for every round start (a fresh "map <name>" load OR a
+// same-map "map_restart"/rematch). It must NOT be gated on the map name
+// differing from the previous round: ioquake3 does not emit a distinct log
+// line for same-map restarts, so the caller only invokes this when a new
+// round has genuinely begun (see parser.ActionInitGame). Treating repeats
+// as "no change" left the game stuck in warmup - and kills silently
+// uncounted - for the rest of the event after the first same-map replay.
 func (g *Game) NewMap(newMapName string, timestamp string) *Game {
-	if newMapName != g.CurrentMapName {
-		g.Logger.Printf("[%s] [MAP] Changing map from '%s' to '%s'", g.CurrentRoundId, g.CurrentMapName, newMapName)
-		g.CurrentMapName = newMapName
-		g.MapChanges++
+	g.Logger.Printf("[%s] [MAP] Starting new round on map '%s' (previous: '%s')", g.CurrentRoundId, newMapName, g.CurrentMapName)
+	g.CurrentMapName = newMapName
+	g.MapChanges++
 
-		hash := md5.Sum([]byte(timestamp))
-		g.CurrentRoundId = hex.EncodeToString(hash[:])
-		g.Logger.Printf("[%s] [MAP] Round ID generated: %s", g.CurrentRoundId, g.CurrentRoundId)
+	hash := md5.Sum([]byte(timestamp))
+	g.CurrentRoundId = hex.EncodeToString(hash[:])
+	g.Logger.Printf("[%s] [MAP] Round ID generated: %s", g.CurrentRoundId, g.CurrentRoundId)
 
-		// After first map change, warmup is over
-		if g.MapChanges > 1 {
-			g.IsWarmup = false
-			g.Logger.Printf("[%s] [MAP] Warmup ended, game is now active", g.CurrentRoundId)
-		} else {
-			g.Logger.Printf("[%s] [MAP] First map change, still in warmup", g.CurrentRoundId)
-		}
+	// After the first round, warmup is over
+	if g.MapChanges > 1 {
+		g.IsWarmup = false
+		g.Logger.Printf("[%s] [MAP] Warmup ended, game is now active", g.CurrentRoundId)
+	} else {
+		g.Logger.Printf("[%s] [MAP] First round, still in warmup", g.CurrentRoundId)
 	}
 
 	// Discard round variables for all players

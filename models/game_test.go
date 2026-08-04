@@ -83,14 +83,19 @@ func TestChangeMap(t *testing.T) {
 			expectedWarmup:    false,
 		},
 		{
-			name:              "Same map - no change",
+			// A "map_restart"/rematch reloads the same map. This must still
+			// count as a new round starting (and end warmup on schedule) -
+			// otherwise every same-map replay leaves the game stuck in
+			// warmup and kills silently stop being counted for the rest of
+			// the event.
+			name:              "Same map replayed (map_restart) - still counts as a new round",
 			initialMap:        "q3dm17",
 			initialMapChanges: 1,
 			initialIsWarmup:   true,
 			newMap:            "q3dm17",
 			expectedMap:       "q3dm17",
-			expectedChanges:   1,
-			expectedWarmup:    true,
+			expectedChanges:   2,
+			expectedWarmup:    false,
 		},
 		{
 			name:              "Third map change - warmup stays false",
